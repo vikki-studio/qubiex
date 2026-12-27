@@ -2,7 +2,7 @@ name: Lightning Studio keep-alive
 
 on:
   schedule:
-    # GitHub Actions ka minimum interval 5 minute hai — 1-2 min possible nahi.
+    # GitHub Actions minimum interval is 5 minutes; 1-2 min is silently ignored.
     - cron: '*/5 * * * *'
   workflow_dispatch:
 
@@ -22,35 +22,45 @@ jobs:
       - name: Install Lightning SDK
         run: pip install --quiet --upgrade lightning-sdk
 
-      - name: Check status, start if asleep
+      - name: Wake every listed studio
         env:
           LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
           LIGHTNING_USERNAME: ${{ secrets.LIGHTNING_USERNAME }}
-          STUDIO_NAME: ${{ vars.STUDIO_NAME || 'this_studio' }}
+          STUDIO_NAMES: ${{ vars.STUDIO_NAMES || 'this_studio' }}
         run: |
           python - <<'PY'
-          import os, sys
+          import os, sys, traceback
           from lightning_sdk import Studio
 
           api_key = os.environ.get("LIGHTNING_API_KEY", "").strip()
           user = os.environ.get("LIGHTNING_USERNAME", "").strip()
-          name = os.environ.get("STUDIO_NAME", "this_studio").strip()
+          names = [n.strip() for n in os.environ.get("STUDIO_NAMES", "").split(",") if n.strip()]
 
           if not api_key or not user:
               print("::error::LIGHTNING_API_KEY / LIGHTNING_USERNAME secret missing")
               sys.exit(1)
-
-          try:
-              studio = Studio(name, user=user, create_ok=False)
-              status = str(studio.status)
-              print(f"studio={name} status={status}")
-              if "Running" in status:
-                  print("already running — nothing to do")
-                  sys.exit(0)
-              print("asleep/running-pending — starting")
-              studio.start()
-              print(f"started, status now={studio.status}")
-          except Exception as e:
-              print(f"::error::keep-alive failed: {type(e).__name__}: {e}")
+          if not names:
+              print("::error::STUDIO_NAMES is empty")
               sys.exit(1)
+
+          failed = []
+          for name in names:
+              try:
+                  studio = Studio(name, user=user, create_ok=False)
+                  status = str(studio.status)
+                  print(f"[{name}] status={status}")
+                  if "Running" in status:
+                      print(f"[{name}] already running")
+                      continue
+                  studio.start()
+                  print(f"[{name}] started -> {studio.status}")
+              except Exception as e:
+                  print(f"::error::[{name}] failed: {type(e).__name__}: {e}")
+                  traceback.print_exc()
+                  failed.append(name)
+
+          if failed:
+              print(f"::error::could not wake: {', '.join(failed)}")
+              sys.exit(1)
+          print("all studios handled")
           PY
