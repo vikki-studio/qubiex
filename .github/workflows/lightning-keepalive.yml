@@ -13,36 +13,34 @@ concurrency:
 jobs:
   wake-a:
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install Lightning SDK
-        run: pip install --quiet --upgrade lightning-sdk
+        run: pip install --quiet -r .github/scripts/requirements.txt
       - name: Wake studio (account A)
         env:
           LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY_A }}
           LIGHTNING_USERNAME: ${{ secrets.LIGHTNING_USERNAME_A }}
           STUDIO_NAMES: ${{ vars.STUDIO_NAMES_A }}
-          TAG: A
-        run: python .github/scripts/wake_studios.py
+        run: python .github/scripts/wake_studios.py A
 
   wake-b:
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install Lightning SDK
-        run: pip install --quiet --upgrade lightning-sdk
+        run: pip install --quiet -r .github/scripts/requirements.txt
       - name: Wake studio (account B)
         env:
           LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY_B }}
           LIGHTNING_USERNAME: ${{ secrets.LIGHTNING_USERNAME_B }}
           STUDIO_NAMES: ${{ vars.STUDIO_NAMES_B }}
-          TAG: B
-        run: python .github/scripts/wake_studios.py
+        run: python .github/scripts/wake_studios.py B
