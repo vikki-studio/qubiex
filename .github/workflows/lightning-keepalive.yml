@@ -1,0 +1,56 @@
+name: Lightning Studio keep-alive
+
+on:
+  schedule:
+    # GitHub Actions ka minimum interval 5 minute hai — 1-2 min possible nahi.
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: lightning-keepalive
+  cancel-in-progress: false
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Lightning SDK
+        run: pip install --quiet --upgrade lightning-sdk
+
+      - name: Check status, start if asleep
+        env:
+          LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
+          LIGHTNING_USERNAME: ${{ secrets.LIGHTNING_USERNAME }}
+          STUDIO_NAME: ${{ vars.STUDIO_NAME || 'this_studio' }}
+        run: |
+          python - <<'PY'
+          import os, sys
+          from lightning_sdk import Studio
+
+          api_key = os.environ.get("LIGHTNING_API_KEY", "").strip()
+          user = os.environ.get("LIGHTNING_USERNAME", "").strip()
+          name = os.environ.get("STUDIO_NAME", "this_studio").strip()
+
+          if not api_key or not user:
+              print("::error::LIGHTNING_API_KEY / LIGHTNING_USERNAME secret missing")
+              sys.exit(1)
+
+          try:
+              studio = Studio(name, user=user, create_ok=False)
+              status = str(studio.status)
+              print(f"studio={name} status={status}")
+              if "Running" in status:
+                  print("already running — nothing to do")
+                  sys.exit(0)
+              print("asleep/running-pending — starting")
+              studio.start()
+              print(f"started, status now={studio.status}")
+          except Exception as e:
+              print(f"::error::keep-alive failed: {type(e).__name__}: {e}")
+              sys.exit(1)
+          PY
