@@ -1,18 +1,23 @@
-"""Wake / keep-alive a Lightning Studio using a service-account key.
+"""Wake / keep-alive a Lightning Studio with a service-account (lit_sa_) key.
 
-Facts learned the hard way:
+Hard-won facts:
 - Service accounts have no `whoami` (403 HTML) — never call it.
-- `V1CloudSpace.state` is a cloud-space lifecycle enum, not a running/stopped flag.
-  CLOUD_SPACE_STATE_READY means the workspace exists and is usable; calling
-  start_studio on it returns 403 (nothing to start).
-- So: resolve ids, read state, only attempt a start when the state says it is not ready,
-  and treat a 403 on start as "probably already up" rather than a hard failure.
+- `V1CloudSpace.state == CLOUD_SPACE_STATE_READY` only means the workspace record
+  exists. It does NOT mean the instance is running. The real running state is
+  `StudioApi.get_studio_status(...).in_use.phase`:
+      PHASE_UNSPECIFIED / None  -> not running
+      PHASE_STARTUP             -> starting
+      PHASE_RUNTIME             -> running
+      PHASE_SHUTDOWN            -> stopping
+- start_studio() only accepts a studio that has no live instance; calling it on a
+  live one returns 403, so the phase check must come first.
 
 Usage: python wake_studios.py <A|B>
 Env:   LIGHTNING_API_KEY (lit_sa_...), optional STUDIO_NAMES=org/teamspace/studio
 """
 import os
 import sys
+import time
 
 ACCOUNTS = {
     "A": {"org": "ghost-code-org", "teamspace": "default-project", "studio": "scratch-studio-devbox"},
@@ -21,15 +26,31 @@ ACCOUNTS = {
 
 DOC = "https://lightning.ai/docs/platform/team-management/organizations/manage-service-accounts"
 
-# States in which the workspace is already available — do not try to start.
-READY_STATES = {"CLOUD_SPACE_STATE_READY"}
-# States where starting makes sense.
-STARTABLE_STATES = {"CLOUD_SPACE_STATE_UNSPECIFIED", "CLOUD_SPACE_STATE_INITIAL_SYNC_IN_PROGRESS"}
+# phase values that mean "an instance is alive or coming up"
+ALIVE = {"PHASE_RUNTIME", "PHASE_STARTUP"}
+# how long to wait for a start to reach RUNTIME before giving up (seconds)
+START_WAIT = 240
 
 
 def err(msg):
     print(f"::error::{msg}")
     return 1
+
+
+def phase_of(st_api, studio_id, ts_id):
+    """Return the live instance phase string, or None if nothing is running."""
+    try:
+        status = st_api.get_studio_status(studio_id, ts_id)
+    except Exception as e:
+        print(f"  get_studio_status -> {type(e).__name__}: {str(e)[:160]}")
+        return "UNKNOWN"
+    if status is None:
+        return None
+    inst = getattr(status, "in_use", None) or getattr(status, "requested", None)
+    if inst is None:
+        return None
+    ph = getattr(inst, "phase", None)
+    return str(ph) if ph is not None else None
 
 
 def main(tag):
@@ -110,52 +131,53 @@ def main(tag):
         return err(f"[{tag}] studio {studio_name!r} not found in {ts_name!r}")
 
     studio_id = getattr(studio, "id", None) or getattr(studio, "cluster_id", None)
-    state = str(getattr(studio, "state", None) or getattr(studio, "status", None) or "")
-    print(f"[{tag}] studio_id={studio_id} state={state}")
+    print(f"[{tag}] studio_id={studio_id} workspace_state={getattr(studio, 'state', None)}")
 
-    # ---- act on state ------------------------------------------------------
-    if state in READY_STATES:
-        print(f"[{tag}] workspace is READY — nothing to start")
+    # ---- live phase (the only reliable running signal) ---------------------
+    ph = phase_of(st_api, studio_id, ts_id)
+    print(f"[{tag}] instance_phase={ph}")
+
+    if ph in ALIVE:
+        print(f"[{tag}] already {ph} — nothing to do")
+    elif ph == "UNKNOWN":
+        print(f"[{tag}] could not read status; not attempting start (avoids a blind 403)")
     else:
-        print(f"[{tag}] state not ready ({state or 'unknown'}) -> attempting start")
-        started = False
+        print(f"[{tag}] not running -> starting")
         try:
-            st_api.start_studio_async(studio_id, ts_id, "cpu")
-            print(f"[{tag}] start_studio_async issued")
-            started = True
+            st_api.start_studio(studio_id, ts_id, "cpu", max_runtime=60 * 60 * 4)
+            print(f"[{tag}] start_studio returned")
         except Exception as e:
             msg = str(e)
-            if "403" in msg:
-                # Already up, or the service account may not start it. Report, do not fail.
-                print(f"[{tag}] start denied (403) — likely already running; not treating as failure")
-            else:
-                print(f"[{tag}] async start -> {type(e).__name__}: {msg[:160]}")
-                try:
-                    st_api.start_studio(studio_id, ts_id, "cpu")
-                    print(f"[{tag}] start_studio returned")
-                    started = True
-                except Exception as e2:
-                    if "403" in str(e2):
-                        print(f"[{tag}] blocking start denied (403) — treating as already up")
-                    else:
-                        return err(f"[{tag}] start failed: {type(e2).__name__}: {str(e2)[:200]}")
-        if started:
-            print(f"[{tag}] start requested")
+            print(f"[{tag}] start_studio -> {type(e).__name__}: {msg[:300]}")
+            # Re-read: a 403 is expected when an instance is already coming up.
+            ph2 = phase_of(st_api, studio_id, ts_id)
+            print(f"[{tag}] phase after start attempt: {ph2}")
+            if ph2 not in ALIVE:
+                return err(f"[{tag}] start failed and no instance came up ({msg[:160]})")
 
-    # ---- keep-alive (best effort) -----------------------------------------
+        # wait briefly for RUNTIME so the log proves it actually woke
+        deadline = time.time() + START_WAIT
+        last = None
+        while time.time() < deadline:
+            last = phase_of(st_api, studio_id, ts_id)
+            if last == "PHASE_RUNTIME":
+                break
+            if last in ("PHASE_SHUTDOWN", "PHASE_UNSPECIFIED", "FAILED"):
+                time.sleep(5)
+                continue
+            time.sleep(10)
+        print(f"[{tag}] final phase={last}")
+
+    # ---- keep-alive (best effort, extends auto-shutdown) ------------------
     try:
         st_api.start_keeping_alive(ts_id, studio_id)
         print(f"[{tag}] keep-alive requested")
     except Exception as e:
         print(f"[{tag}] keep-alive unavailable: {type(e).__name__}: {str(e)[:160]}")
 
-    # ---- final read --------------------------------------------------------
-    try:
-        now = st_api.get_studio(studio_name, ts_id)
-        print(f"[{tag}] RESULT ok, state={getattr(now, 'state', None)}")
-    except Exception:
-        print(f"[{tag}] RESULT ok (start/keep-alive handled)")
-    return 0
+    final = phase_of(st_api, studio_id, ts_id)
+    print(f"[{tag}] RESULT phase={final}")
+    return 0 if final in ALIVE else 1
 
 
 if __name__ == "__main__":
