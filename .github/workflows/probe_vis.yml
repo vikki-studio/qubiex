@@ -1,0 +1,28 @@
+name: Lightning visibility + start test
+
+on:
+  workflow_dispatch:
+    inputs:
+      account:
+        description: 'A or B'
+        required: true
+        default: 'B'
+      revert:
+        description: 'set to revert'
+        required: false
+        default: ''
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet requests lightning-sdk==2026.11.13
+      - name: Set visibility and start
+        env:
+          LIGHTNING_API_KEY: ${{ inputs.account == 'A' && secrets.LIGHTNING_API_KEY_A || secrets.LIGHTNING_API_KEY_B }}
+        run: python .github/scripts/set_visibility_and_start.py ${{ inputs.account }} ${{ inputs.revert }}
