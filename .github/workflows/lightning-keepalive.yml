@@ -2,7 +2,6 @@ name: Lightning Studio keep-alive
 
 on:
   schedule:
-    # GitHub Actions minimum interval is 5 minutes; 1-2 min is silently ignored.
     - cron: '*/5 * * * *'
   workflow_dispatch:
 
@@ -20,12 +19,17 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install Lightning SDK
-        run: pip install --quiet -r .github/scripts/requirements.txt
+        run: pip install --quiet requests lightning-sdk==2026.11.13
+      - name: Diagnose key A
+        continue-on-error: true
+        env:
+          LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY_A }}
+        run: python .github/scripts/diagnose_key.py A
       - name: Wake studio (account A)
+        continue-on-error: true
         env:
           LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY_A }}
           LIGHTNING_USERNAME: ${{ secrets.LIGHTNING_USERNAME_A }}
-          STUDIO_NAMES: ${{ vars.STUDIO_NAMES_A }}
         run: python .github/scripts/wake_studios.py A
 
   wake-b:
@@ -37,10 +41,15 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install Lightning SDK
-        run: pip install --quiet -r .github/scripts/requirements.txt
+        run: pip install --quiet requests lightning-sdk==2026.11.13
+      - name: Diagnose key B
+        continue-on-error: true
+        env:
+          LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY_B }}
+        run: python .github/scripts/diagnose_key.py B
       - name: Wake studio (account B)
+        continue-on-error: true
         env:
           LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY_B }}
           LIGHTNING_USERNAME: ${{ secrets.LIGHTNING_USERNAME_B }}
-          STUDIO_NAMES: ${{ vars.STUDIO_NAMES_B }}
         run: python .github/scripts/wake_studios.py B
