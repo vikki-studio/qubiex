@@ -1,0 +1,24 @@
+name: Lightning share probe final
+
+on:
+  workflow_dispatch:
+    inputs:
+      account:
+        description: 'A or B'
+        required: true
+        default: 'B'
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet requests lightning-sdk==2026.11.13
+      - name: Probe
+        env:
+          LIGHTNING_API_KEY: ${{ inputs.account == 'A' && secrets.LIGHTNING_API_KEY_A || secrets.LIGHTNING_API_KEY_B }}
+        run: python .github/scripts/probe_share_final.py ${{ inputs.account }}
