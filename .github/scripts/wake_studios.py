@@ -26,8 +26,23 @@ ACCOUNTS = {
 
 DOC = "https://lightning.ai/docs/platform/team-management/organizations/manage-service-accounts"
 
-# phase values that mean "an instance is alive or coming up"
-ALIVE = {"PHASE_RUNTIME", "PHASE_STARTUP"}
+# Phase values that mean "an instance is alive or coming up".
+# The real enum is CLOUD_SPACE_INSTANCE_STATE_* (the PHASE_* names appear in older SDKs).
+ALIVE = {
+    "CLOUD_SPACE_INSTANCE_STATE_RUNNING",
+    "CLOUD_SPACE_INSTANCE_STATE_PENDING",
+    "CLOUD_SPACE_INSTANCE_STATE_IMAGE_BUILDING",
+    "PHASE_RUNTIME",
+    "PHASE_STARTUP",
+}
+DEAD = {
+    "CLOUD_SPACE_INSTANCE_STATE_STOPPED",
+    "CLOUD_SPACE_INSTANCE_STATE_STOPPING",
+    "CLOUD_SPACE_INSTANCE_STATE_DELETED",
+    "CLOUD_SPACE_INSTANCE_STATE_FAILED",
+    "PHASE_SHUTDOWN",
+    "PHASE_UNSPECIFIED",
+}
 # how long to wait for a start to reach RUNTIME before giving up (seconds)
 START_WAIT = 240
 
@@ -47,10 +62,19 @@ def phase_of(st_api, studio_id, ts_id):
     if status is None:
         return None
     inst = getattr(status, "in_use", None) or getattr(status, "requested", None)
-    if inst is None:
+    if inst is not None:
+        ph = getattr(inst, "phase", None)
+        if ph is not None:
+            return str(ph)
+    return None
+
+
+def phase_from_record(studio):
+    """Fallback: the studio list/find record carries code_status.in_use.phase."""
+    try:
+        return str(getattr(getattr(studio.code_status, "in_use", None), "phase", None))
+    except Exception:
         return None
-    ph = getattr(inst, "phase", None)
-    return str(ph) if ph is not None else None
 
 
 def main(tag):
@@ -135,6 +159,11 @@ def main(tag):
 
     # ---- live phase (the only reliable running signal) ---------------------
     ph = phase_of(st_api, studio_id, ts_id)
+    if ph in (None, "UNKNOWN"):
+        alt = phase_from_record(studio)
+        if alt and alt != "None":
+            print(f"[{tag}] status RPC unavailable, record phase={alt}")
+            ph = alt
     print(f"[{tag}] instance_phase={ph}")
 
     if ph in ALIVE:
@@ -162,7 +191,7 @@ def main(tag):
             last = phase_of(st_api, studio_id, ts_id)
             if last == "PHASE_RUNTIME":
                 break
-            if last in ("PHASE_SHUTDOWN", "PHASE_UNSPECIFIED", "FAILED"):
+            if last in DEAD:
                 time.sleep(5)
                 continue
             time.sleep(10)
