@@ -54,10 +54,24 @@ def main(tag):
     rr = requests.get(cs, headers=H, timeout=30)
     print(f"[{tag}] 1 GET cloudspace -> {rr.status_code} {rr.text[:200]}")
 
-    # 2 - update privacy
-    body = {"isCloudspacePrivate": False, "isCodePrivate": False}
-    rr = requests.put(cs, headers=H, json=body, timeout=60)
-    print(f"[{tag}] 2 PUT cloudspace {body} -> {rr.status_code} {rr.text[:300]}")
+    # 2 - update privacy (name is required or the server 500s)
+    for body in (
+        {"name": cfg["studio"], "isCloudspacePrivate": False, "isCodePrivate": False},
+        {"name": cfg["studio"], "isCloudspacePrivate": False},
+        {"name": cfg["studio"], "visibility": "VISIBILITY_TYPE_PROJECT"},
+        {"name": cfg["studio"], "isCloudspacePrivate": False, "multiUserEdit": True},
+    ):
+        rr = requests.put(cs, headers=H, json=body, timeout=60)
+        print(f"[{tag}] 2 PUT {body} -> {rr.status_code} {rr.text[:250]}")
+        if rr.status_code in (200, 204):
+            break
+
+    # re-read privacy after update
+    rr = requests.get(cs, headers=H, timeout=30)
+    if rr.status_code == 200:
+        d = rr.json()
+        print(f"[{tag}] after update: private={d.get('isCloudspacePrivate')} "
+              f"codePrivate={d.get('isCodePrivate')} multiUserEdit={d.get('multiUserEdit')}")
 
     # 3 - collaborate
     for action in ("COLLAB_ACTION_START_VIEW", "COLLAB_ACTION_GRANT_EDIT"):
